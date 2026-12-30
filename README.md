@@ -1,0 +1,43 @@
+![Rusty Cut](docs/images/banner.svg)
+
+# Cut
+
+[Download for Windows](https://github.com/rusty-win-tools/Cut/releases/latest)
+
+Edit a local video from a timed transcript. Cut reads SRT and WebVTT; it does not transcribe audio. Windows Media Editing handles playback and rendering directly. No FFmpeg installation, shell commands, cloud service or account is required.
+
+## Make an edit
+
+1. Drop a video **and** its matching `.srt` or `.vtt` onto Cut. Alternatively, use **Open** for captions or an existing `.cut.json`, and **Video** to attach the original movie. You can start with either file. Without a video, the timeline ends at the last caption.
+2. Search **Transcript** for original or edited words. **Cut** removes the timed parts marked with the same sentence number. **Restore** brings them back. Select the words to correct a caption, restore its original wording, or cut just that part. Changing words never synthesizes or changes speech. **Cut only** finds removed parts.
+3. Optional: **Pause edits** shortens *inter-caption gaps*, not detected silence. Set a threshold and the total time to keep, split between both edges. Intro, outro and other gaps stay intact. Gaps can contain speech, ambient sound or music. To protect one, select the words after the gap and check **Keep preceding … gap**.
+4. **Preview** plays the edited composition, including its audio when present. Scrub or step between joins to check the picture, caption and corresponding source time. **Source map** shows the kept, cut and shortened ranges. Select a row to inspect it.
+5. **Save edits** writes a new JSON project with both versions of the text, source timings, removal flags, pause settings and the derived source map. Reopen it and select the original video again. Cut checks its file name, byte length and duration, not a content fingerprint. The JSON never causes a path to be opened automatically.
+6. In **Export**, save retimed SRT or VTT separately, or choose a parent folder and confirm **Render**. Each render creates a new numbered folder with `video.mp4`, `video.srt`, `video.vtt` and `edits.cut.json`. Captions are sidecars, not burned into the picture. Files are never overwritten. **Cancel render** requests cancellation and cleanup of that attempt's files.
+
+**Privacy:** Work is local. The project includes removed wording and the source file name; do not share the JSON with a redacted video. Cut does not modify the originals. Appearance preferences are in `%LOCALAPPDATA%\Cut`. Unsaved changes are in memory; the most recent 100 operations can be undone. The undo stack is not saved; individual cuts and wording remain reversible after reopening.
+
+## Shortcuts
+
+`Ctrl+O` open captions/project · `Ctrl+M` attach video · `Ctrl+F` search · `Ctrl+Z` / `Ctrl+Y` undo/redo outside text fields · `Ctrl+S` save a new project · `Space` play/pause on Preview · `Ctrl+B` toggle sidebar.
+
+## Formats and limits
+
+- Windows 10/11 with Windows media features, compatible codecs and Direct3D 11 for playback. H.264/AAC MP4 is recommended. MOV, M4V, WMV, MKV, AVI and WebM depend on installed decoders. If decoding fails, try a local H.264/AAC copy. On N editions check the Media Feature Pack. No codec is downloaded. When playback is unavailable, try frame scrubbing.
+- Output is a re-encoded H.264 MP4 using the Windows HD profile, sized to even dimensions with the longer edge capped at 1920. Source codecs, frame rate, HDR, additional audio tracks, embedded subtitles and metadata need not survive. Frame/sample boundaries can shift slightly from requested millisecond times. Up to 512 kept clips per preview/render.
+- UTF-8 captions, chronological non-overlapping cues, 8 MiB input, 4,096 characters per cue, 50,000 parts and seven days maximum. Projects are limited to 64 MiB. Cue styling, positioning, identifiers and line breaks are not preserved. Multiple sentences in one cue use estimated character-proportional boundaries (`~`). A nearby lower-case continuation may share a sentence number. Inspect these edits; no word-level alignment is inferred from the audio.
+- Use local drive paths. Network shares, playlists and URLs are not inputs. If you selected the wrong video, save any edits, then use **New** and open the correct pair.
+
+## Offline example and development
+
+From the source tree, drop `src\fixtures\scene.mp4` with either `scene.srt` or `scene.vtt` from the same directory. This generated five-second silent video shows red, green and blue. Cut the green sentence; turn on 1,500 ms gaps with 300 ms retained. The edited timeline is about 2.8 seconds; the blue caption starts at 1.3 seconds. Restore the sentence or reopen the saved project.
+
+Use stable MSVC Rust, Visual Studio C++ build tools and the Windows SDK:
+
+```powershell
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+.\release.ps1
+```
+
+Tests include parsing, search, undo, project validation, retiming and no-overwrite behavior. Native tests require a Windows desktop media stack: they create synthetic color clips, render a real MP4, inspect decoded pixels and duration, and exercise muted playback. With dependencies cached, use `cargo test --locked --offline`.
