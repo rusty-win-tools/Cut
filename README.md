@@ -6,7 +6,7 @@ Edit a local video from a timed transcript. Cut reads SRT and WebVTT; it does no
 
 ## Windows downloads
 
-Sign in to GitHub with access to this repository. Check **Settings > System > About > System type** if you're unsure which file to use.
+Choose the download that matches **Settings > System > About > System type**. No GitHub account is required.
 
 | Your PC | Installer | Portable |
 | --- | --- | --- |
@@ -17,7 +17,9 @@ Sign in to GitHub with access to this repository. Check **Settings > System > Ab
 - **Portable:** Extract the ZIP to a folder and run `Cut.exe`. No setup is required.
 
 The [latest release](https://github.com/rusty-win-tools/Cut/releases/latest) includes standalone executables and checksums.
-To check a download, compare its `Get-FileHash` result in PowerShell with the entry for that filename in `SHA256SUMS.txt` (portable files) or `MSI-SHA256SUMS.txt` (installers).
+To verify an MSI, ZIP or EXE, open PowerShell in your download folder and run
+`Get-FileHash .\Cut-windows-x64.msi -Algorithm SHA256`, replacing the filename with yours.
+Compare the hash with the entry for that filename in `SHA256SUMS.txt` from the same release.
 
 ## Make an edit
 
@@ -40,6 +42,25 @@ To check a download, compare its `Get-FileHash` result in PowerShell with the en
 - Output is a re-encoded H.264 MP4 using the Windows HD profile, sized to even dimensions with the longer edge capped at 1920. Source codecs, frame rate, HDR, additional audio tracks, embedded subtitles and metadata need not survive. Frame/sample boundaries can shift slightly from requested millisecond times. Up to 512 kept clips per preview/render.
 - UTF-8 captions, chronological non-overlapping cues, 8 MiB input, 4,096 characters per cue, 50,000 parts and seven days maximum. Projects are limited to 64 MiB. Cue styling, positioning, identifiers and line breaks are not preserved. Multiple sentences in one cue use estimated character-proportional boundaries (`~`). A nearby lower-case continuation may share a sentence number. Inspect these edits; no word-level alignment is inferred from the audio.
 - Use local drive paths. Network shares, playlists and URLs are not inputs. If you selected the wrong video, save any edits, then use **New** and open the correct pair.
+
+## Worksets and offline guide
+
+Open **Worksets** from the sidebar or press **Ctrl+Alt+J**. Search page names,
+saved worksets and the built-in guide. Press Enter to open the first matching page.
+Choose **Build**, add pages in the order you use them, rearrange the steps and
+save a named workset. Reopen it under **Saved** and choose a step to go there.
+Press **Ctrl+Alt+J** again to pick up at the next step. A step changes the view;
+it never automatically runs a command. Up to 24 worksets are stored locally in
+`worksets.txt` alongside appearance settings.
+
+To reuse inputs, drop them into the app first. **Attach last drop** adds up to
+64 local paths to a draft. Saving records the paths in plain text, not the files
+or unsaved changes. Review the list and use **Open inputs in this view** to send
+it through the normal drop handler. Existing format and item limits still apply.
+Removing a workset never removes source files.
+
+From Hub or a shortcut, `Cut.exe --handoff "C:\Example\input"` routes local
+paths through the same import flow at startup. Use supported input types only.
 
 ## Offline example and development
 
