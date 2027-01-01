@@ -20,7 +20,7 @@ public sealed partial class MainWindow
         public string Display => $"{(Removed ? "CUT" : "Keep")}   {Time}   ·   #{Sentence}{(Estimated ? " ~" : "")}{(Protected ? " · Gap kept" : "")}   {Text}";
     }
 
-    private sealed record MapRow(long Position, string Display);
+    private sealed record MapRow(long Position, string Action, string From, string To, string Start, string End);
 
     private readonly DispatcherTimer mapClock = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private readonly DispatcherTimer cutScrub = new() { Interval = TimeSpan.FromMilliseconds(140) };
@@ -53,67 +53,146 @@ public sealed partial class MainWindow
         return panel;
     }
 
-    private static StackPanel CutBar(params UIElement[] elements)
+    private static Grid PartColumns(PartRow? row)
     {
-        var panel = CutPanel(elements);
-        panel.Orientation = Orientation.Horizontal;
-        panel.Spacing = 8;
+        bool header = row == null;
+        string status = header ? "Edit" : row?.Removed == true ? "Cut" : "Keep";
+        string number = row == null ? "Sentence" : $"{row.Sentence}{(row.Estimated ? " ~" : "")}";
+        string output = row == null ? "Output" : row.Removed ? "–" : row.OutputTime;
+        return RustyUi.Cells((RustyUi.Cell(status, muted: header), .7), (RustyUi.Cell(number, true, header), 1.05),
+            (RustyUi.Cell(row?.Time ?? "Source", true, header), 1.4), (RustyUi.Cell(output, true, header), 1.4));
+    }
+
+    private static StackPanel TranscriptRow(PartRow row)
+    {
+        var caption = RustyUi.Cell(row.Text, muted: row.Removed);
+        caption.TextWrapping = TextWrapping.Wrap;
+        caption.MaxLines = 3;
+        var panel = CutPanel(PartColumns(row), caption);
+        panel.Spacing = 4;
+        if (row.Protected) panel.Children.Add(Caption("Gap kept"));
+        AutomationProperties.SetName(panel, row.Display);
         return panel;
     }
 
-    private static ListView CutList(string label, string display)
+    private static StackPanel CutTable(Grid headings, ListView rows)
     {
-        var list = new ListView { DisplayMemberPath = display, Height = 298, SelectionMode = ListViewSelectionMode.Single };
+        var header = RustyUi.Inset(headings);
+        header.Padding = new Thickness(12, 5, 14, 5);
+        var table = CutPanel(header, rows);
+        table.Spacing = 2;
+        return table;
+    }
+
+    private static ListView CutList<T>(string label, Func<T, FrameworkElement> display)
+    {
+        var list = new ListView
+        {
+            MaxHeight = 404, ItemContainerStyle = StyleFor("ResultItem"),
+            SelectionMode = ListViewSelectionMode.Single
+        };
+        list.ContainerContentChanging += (_, args) =>
+        {
+            if (args.InRecycleQueue || args.Item is not T row) return;
+            args.ItemContainer.Content = display(row);
+            args.Handled = true;
+        };
         AutomationProperties.SetName(list, label);
         return list;
+    }
+
+    private static Grid WithActions(FrameworkElement content, FrameworkElement actions)
+    {
+        var line = RustyUi.Cells((content, 1), (actions, 1));
+        line.ColumnDefinitions[1].Width = GridLength.Auto;
+        return line;
     }
 
     private static TextBlock CutHint(string message)
     {
         var hint = Caption(message);
         hint.TextWrapping = TextWrapping.Wrap;
+        hint.TextTrimming = TextTrimming.None;
         return hint;
     }
 
     private void BuildPages()
     {
-        var heading = Heading("Open a transcript or Cut project");
+        var heading = Heading("");
         heading.TextTrimming = TextTrimming.CharacterEllipsis;
-        var videoInfo = CutHint("Choose captions or video first. Projects never open media automatically.");
-        var totals = CutHint("Load an SRT or VTT to edit video through text.");
-        var search = new TextBox { PlaceholderText = "Find original or edited words", Width = 218, MaxLength = 256 };
+        var unsaved = RustyUi.Badge("Unsaved");
+        unsaved.Visibility = Visibility.Collapsed;
+        var videoInfo = CutHint("");
+        var totals = CutHint("");
+        var intro = RustyUi.Empty("\uE8BD", "Drop a transcript or project here",
+            "Open an SRT, VTT or .cut.json file (Ctrl+O). Drop a video with its captions or attach it separately (Ctrl+M). Projects never open media automatically.");
+        var attachedInfo = CutHint("");
+        attachedInfo.Visibility = Visibility.Collapsed;
+        var transcriptBody = new Grid { Visibility = Visibility.Collapsed };
+        var selection = new Grid();
+        var emptySelection = RustyUi.Empty("\uE8BD", "Select a part", "Choose a transcript part to cut, restore or correct it.");
+        var noMatches = RustyUi.Empty("\uE721", "No matching parts", "Change your search or turn off Cut only to show more parts.");
+        var search = new TextBox { PlaceholderText = "Find original or edited words  ·  Ctrl+F", MaxLength = 256 };
         AutomationProperties.SetName(search, "Search transcript");
         var cutOnly = new CheckBox { Content = "Cut only" };
-        var transcript = CutList("Transcript parts", nameof(PartRow.Display));
-        var range = Caption("");
+        var transcript = CutList<PartRow>("Transcript parts", TranscriptRow);
+        var partTable = CutTable(PartColumns(null), transcript);
+        var range = CutHint("");
+        var backParts = IconButton("\uE76B", "Previous transcript page");
+        var moreParts = IconButton("\uE76C", "Next transcript page");
+        var transcriptPages = RustyUi.Toolbar(backParts, moreParts);
         var details = Heading("Select a part");
+        var partTiming = CutHint("");
         var original = new TextBlock { IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap };
-        var wording = new TextBox { Header = "Corrected caption", MaxLength = 4096, TextWrapping = TextWrapping.Wrap };
+        var wording = new TextBox { Header = "Corrected caption", MaxLength = 4096, TextWrapping = TextWrapping.Wrap, MinHeight = 96, MaxHeight = 214 };
         var protect = new CheckBox { Content = "Keep the gap before this part" };
+        var toggleSentence = new Button { Style = StyleFor("AccentButtonStyle") };
+        var togglePart = new Button();
         var partHint = CutHint("Caption corrections do not change the recorded speech.");
         var headline = Heading("Pause edits");
         var shorten = new CheckBox { Content = "Shorten long inter-caption gaps" };
-        var threshold = new NumberBox { Header = "Threshold (ms)", Minimum = 500, Maximum = 30000, Value = 1500, SmallChange = 100, Width = 178, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
-        var retain = new NumberBox { Header = "Retain (ms)", Minimum = 0, Maximum = 29999, Value = 300, SmallChange = 50, Width = 178, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
-        var map = CutList("Source to output timeline", nameof(MapRow.Display));
-        var ribbon = new Grid { Height = 14 };
+        var threshold = new NumberBox { Header = "Threshold (ms)", Minimum = 500, Maximum = 30000, Value = 1500, SmallChange = 100, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
+        var retain = new NumberBox { Header = "Retain (ms)", Minimum = 0, Maximum = 29999, Value = 300, SmallChange = 50, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
+        var map = CutList<MapRow>("Source to output timeline", SourceInterval);
+        var backMap = IconButton("\uE76B", "Previous source map page");
+        var moreMap = IconButton("\uE76C", "Next source map page");
+        var mapPages = RustyUi.Toolbar(backMap, moreMap);
+        var ribbon = new Grid { Height = 18, CornerRadius = new CornerRadius(5) };
         AutomationProperties.SetName(ribbon, "Original timeline: teal kept, red cut, gold shortened gap");
-        var mapInfo = Caption("");
-        var preview = new MediaPlayerElement { AutoPlay = false, AreTransportControlsEnabled = true, Height = 338 };
+        var mapInfo = CutHint("");
+        var mapBody = new Grid { Visibility = Visibility.Collapsed };
+        var emptyMap = RustyUi.Empty("\uE9D9", "No source ranges yet",
+            "Open a transcript or project to see which sections will be kept, cut or shortened.");
+        var preview = new MediaPlayerElement { AutoPlay = false, AreTransportControlsEnabled = true };
         AutomationProperties.SetName(preview, "Edited composition preview");
-        var still = new Image { Height = 338, Visibility = Visibility.Collapsed };
+        var still = new Image { Visibility = Visibility.Collapsed, Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform };
         AutomationProperties.SetName(still, "Decoded source frame at the edited playhead");
-        var clock = CutHint("Open captions to review the edited timeline.");
+        var screen = new Grid { CornerRadius = new CornerRadius(8), Height = 338, Visibility = Visibility.Collapsed, Children = { preview, still } };
+        var previewBody = new Grid { Visibility = Visibility.Collapsed };
+        var noPreview = RustyUi.Empty("\uE714", "Nothing to preview",
+            "Open a transcript or restore a cut to keep some footage. You can check caption timing without video.");
+        var previewActions = new Grid { Visibility = Visibility.Collapsed };
+        var fromPart = new Grid();
+        var clock = RustyUi.Cell("Open captions to review the edited timeline.", numeric: true);
+        clock.TextWrapping = TextWrapping.Wrap;
         var current = new Slider { Minimum = 0, Maximum = 1, IsEnabled = false, StepFrequency = 1, IsThumbToolTipEnabled = false };
         AutomationProperties.SetName(current, "Edited playhead in milliseconds");
         var previewPage = new ScrollViewer();
         var playbackHint = CutHint("Preview the captions alone, or attach a video for picture and sound.");
-        var live = new TextBlock { FontSize = 20, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
+        var live = new TextBlock { FontSize = 18, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
+        var captionLine = RustyUi.Inset(new ScrollViewer { Content = live, MinHeight = 27, MaxHeight = 122 });
         var exportInfo = CutHint("No transcript loaded.");
+        var exportOptions = new Grid { Visibility = Visibility.Collapsed };
+        var noEdit = RustyUi.Empty("\uE74E", "No edit to save", "Open an SRT, VTT or Cut project on the Transcript page first.");
+        var exportSettings = new ScrollViewer { Content = new Grid { Children = { noEdit, exportOptions } } };
+        var renderInfo = CutHint("Open a transcript and attach the matching local video first.");
+        var renderTools = new Grid();
+        var attachForRender = new Grid();
         var fileName = new TextBox { Header = "New filename, without extension", Text = "Edited", MaxLength = 160 };
-        var format = new ComboBox { Header = "Output", ItemsSource = new[] { "Project · .cut.json", "Retimed SubRip · .srt", "Retimed WebVTT · .vtt" }, SelectedIndex = 0 };
+        var format = new ComboBox { Header = "Output", ItemsSource = new[] { "Project · .cut.json", "Retimed SubRip · .srt", "Retimed WebVTT · .vtt" }, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
         var receipt = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
         var progress = new ProgressBar { Visibility = Visibility.Collapsed, Maximum = 100 };
+        var delivery = new Grid { Visibility = Visibility.Collapsed };
         AutomationProperties.SetName(progress, "Render progress");
         var undo = new Button { Content = "Undo", IsEnabled = false };
         var redo = new Button { Content = "Redo", IsEnabled = false };
@@ -129,6 +208,7 @@ public sealed partial class MainWindow
         PartRow? selected = null;
         PartRow Part() => selected ?? throw new InvalidOperationException("Select a transcript part first.");
         bool HasChanges() => dirty || pending || pendingPauses;
+        void UpdateDirty() => unsaved.Visibility = ShowIf(HasChanges());
         CanClosePreviewAsync = async () =>
         {
             if (busy || rendering) { Notify("Wait for the active command or cancel the render."); return false; }
@@ -139,21 +219,29 @@ public sealed partial class MainWindow
         {
             if (updating || selected == null) return;
             pending = wording.Text != selected.Text || protect.IsChecked != selected.Protected;
+            UpdateDirty();
             partHint.Text = pending ? "Unapplied changes · Apply or reset this part before switching." : "Caption corrections do not change recorded speech.";
         }
         wording.TextChanging += (_, _) => Draft();
         protect.Click += (_, _) => Draft();
-        shorten.Click += (_, _) => pendingPauses = true;
+        shorten.Click += (_, _) => { pendingPauses = true; UpdateDirty(); };
         foreach (var number in new[] { threshold, retain })
-            number.ValueChanged += (_, _) => { if (!updating) pendingPauses = true; };
+            number.ValueChanged += (_, _) => { if (!updating) { pendingPauses = true; UpdateDirty(); } };
 
         void Select(PartRow? row)
         {
             updating = true;
             selected = row;
             transcript.SelectedItem = row;
+            selection.Visibility = ShowIf(row != null);
+            fromPart.Visibility = ShowIf(row != null);
+            emptySelection.Visibility = ShowIf(row == null && matches > 0);
+            noMatches.Visibility = ShowIf(matches == 0);
             details.Text = row == null ? "Select a part" : $"Sentence {row.Sentence} · Part {row.Index + 1}";
-            original.Text = row == null ? "" : $"{row.Time} → {row.End}{(row.Estimated ? " · estimated" : "")}\nOutput: {(row.Removed ? "cut" : row.OutputTime)}\n{row.Original}";
+            partTiming.Text = row == null ? "" : $"{row.Time} → {row.End}{(row.Estimated ? " · estimated" : "")}\nOutput: {(row.Removed ? "cut" : row.OutputTime)}";
+            original.Text = row?.Original ?? "";
+            toggleSentence.Content = row?.Removed == true ? "Restore sentence" : "Cut sentence";
+            togglePart.Content = row?.Removed == true ? "Restore part" : "Cut part";
             wording.Text = row?.Text ?? "";
             protect.IsChecked = row?.Protected ?? false;
             protect.Content = row?.Gap > 0 ? $"Keep preceding {row.Gap:N0} ms gap" : "No preceding gap";
@@ -162,6 +250,7 @@ public sealed partial class MainWindow
             partHint.Text = row?.Removed == true ? "Cut from output · Restore this part or its sentence to bring it back." :
                 "Caption corrections do not change recorded speech.";
             pending = updating = false;
+            UpdateDirty();
         }
         transcript.SelectionChanged += (_, _) =>
         {
@@ -199,7 +288,11 @@ public sealed partial class MainWindow
             }
             else matches = 0;
             offset = first;
-            range.Text = matches == 0 ? (loaded ? "No matching parts." : "Open an SRT, VTT or .cut.json file.") : $"{offset + 1}–{offset + rows.Count} of {matches} parts · ~ estimated boundary";
+            range.Text = matches == 0 ? "0 parts" : $"{offset + 1}–{offset + rows.Count} of {matches} parts · ~ estimated boundary";
+            partTable.Visibility = ShowIf(rows.Count > 0);
+            transcriptPages.Visibility = ShowIf(matches > pageSize);
+            backParts.IsEnabled = first > 0;
+            moreParts.IsEnabled = first + pageSize < matches;
             updating = true;
             transcript.ItemsSource = rows;
             Select(rows.FirstOrDefault(row => row.Index == preferred) ?? rows.FirstOrDefault());
@@ -214,7 +307,7 @@ public sealed partial class MainWindow
                 ReleasePreview();
                 playWhenReady = false;
                 still.Source = null;
-                still.Visibility = preview.Visibility = Visibility.Collapsed;
+                screen.Visibility = still.Visibility = preview.Visibility = Visibility.Collapsed;
                 live.Text = "";
                 clock.Text = "Use the playhead to check this edit.";
             }
@@ -232,8 +325,12 @@ public sealed partial class MainWindow
             attached = video.ValueKind == JsonValueKind.Object;
             duration = loaded ? state.GetProperty("duration").GetInt64() : 0;
             frameMs = loaded && attached ? state.GetProperty("frameMs").GetDouble() : 1000d / 30;
-            playbackHint.Text = attached ? "Step through decoded stills or play the edited video. Frame steps use the nominal frame rate."
-                : "Caption preview only. Attach a video for picture and sound.";
+            transcriptBody.Visibility = exportOptions.Visibility = ShowIf(loaded);
+            intro.Visibility = noEdit.Visibility = ShowIf(!loaded);
+            previewBody.Visibility = previewActions.Visibility = ShowIf(duration > 0);
+            noPreview.Visibility = ShowIf(duration == 0);
+            playbackHint.Text = attached ? "Space to play or pause. Use ← and → to step through frames at the nominal frame rate."
+                : "Caption timing only. Use ← and → to step, or attach a video for picture and sound.";
             moving = true;
             previewTime = Math.Clamp(previewTime, 0, Math.Max(0, duration - 1));
             current.Maximum = Math.Max(1, duration - 1);
@@ -246,19 +343,25 @@ public sealed partial class MainWindow
                 : loaded && state.GetProperty("expected").ValueKind == JsonValueKind.Object
                     ? $"Reattach {state.GetProperty("expected").GetProperty("file_name")} to preview or render."
                     : "Attach the matching video to preview and render.";
-            heading.Text = loaded ? $"{state.GetProperty("title")}{(dirty ? " • Unsaved" : "")}" : "Open a transcript or Cut project";
-            totals.Text = loaded ? $"{state.GetProperty("parts")} parts   ·   {state.GetProperty("cuts")} cut   ·   {state.GetProperty("gaps")} gaps shortened   ·   {state.GetProperty("original")} → {state.GetProperty("edited")}" : "Load an SRT or VTT to edit video through text.";
+            attachedInfo.Text = videoInfo.Text;
+            attachedInfo.Visibility = ShowIf(!loaded && attached);
+            heading.Text = loaded ? state.GetProperty("title").ToString() : "";
+            ToolTipService.SetToolTip(heading, heading.Text);
+            UpdateDirty();
+            totals.Text = loaded ? $"{state.GetProperty("parts")} parts   ·   {state.GetProperty("cuts")} cut   ·   {state.GetProperty("gaps")} gaps shortened   ·   {state.GetProperty("original")} → {state.GetProperty("edited")}" : "";
             exportInfo.Text = $"{heading.Text}\n{videoInfo.Text}\n{totals.Text}";
-            renderBlock = !loaded || !attached ? "Open a transcript and attach the matching local video first."
+            renderBlock = !loaded || !attached ? "Attach the matching local video to render this edit."
                 : duration == 0 ? "Restore a sentence to leave some footage."
                 : state.GetProperty("kept").GetInt32() > 512 ? "Rendering supports up to 512 clips. Reduce cuts or shortened gaps."
                 : null;
             if (loaded) exportInfo.Text += $"\n{state.GetProperty("removed")} removed · {state.GetProperty("kept")} kept clips";
-            if (renderBlock != null) exportInfo.Text += $"\n{renderBlock}";
+            renderTools.Visibility = ShowIf(attached);
+            attachForRender.Visibility = ShowIf(!attached);
+            if (renderBlock != null) renderInfo.Text = renderBlock;
             else
             {
                 var size = video.GetProperty("exportSize");
-                exportInfo.Text += $"\nOutput · {size[0]} × {size[1]} · H.264 MP4";
+                renderInfo.Text = $"{size[0]} × {size[1]} · H.264 MP4";
             }
             undo.IsEnabled = loaded && state.GetProperty("undo").GetBoolean();
             redo.IsEnabled = loaded && state.GetProperty("redo").GetBoolean();
@@ -275,6 +378,7 @@ public sealed partial class MainWindow
             else { shorten.IsChecked = false; threshold.Value = 1500; retain.Value = 300; headline.Text = "Pause edits"; }
             pending = pendingPauses = updating = false;
             await SearchAsync(offset, previous);
+            if (pausePage.Visibility == Visibility.Visible) await SourceMapAsync(mapOffset);
         }
 
         async Task CommitAsync()
@@ -328,13 +432,26 @@ public sealed partial class MainWindow
             {
                 var info = await CallAsync(new { op = "map", offset = first });
                 mapTotal = info.GetProperty("total").GetInt32();
+                if (mapTotal > 0 && first >= mapTotal) { await SourceMapAsync(0); return; }
                 foreach (var row in info.GetProperty("rows").EnumerateArray())
-                    items.Add(new MapRow(row.GetProperty("ms").GetInt64(), $"{row.GetProperty("action")}    {row.GetProperty("from")} → {row.GetProperty("to")}     ·     Output {row.GetProperty("start")} → {row.GetProperty("end")}"));
+                    items.Add(new MapRow(row.GetProperty("ms").GetInt64(), row.GetProperty("action").ToString(),
+                        row.GetProperty("from").ToString(), row.GetProperty("to").ToString(),
+                        row.GetProperty("start").ToString(), row.GetProperty("end").ToString()));
             }
             else mapTotal = 0;
             mapOffset = first;
             map.ItemsSource = items;
-            mapInfo.Text = mapTotal > 0 ? $"Source → output   ·   {first + 1}–{first + items.Count} of {mapTotal} ranges" : "Open a transcript to see its source map.";
+            mapBody.Visibility = ShowIf(loaded);
+            emptyMap.Visibility = ShowIf(!loaded);
+            mapPages.Visibility = ShowIf(mapTotal > pageSize);
+            backMap.IsEnabled = first > 0;
+            moreMap.IsEnabled = first + pageSize < mapTotal;
+            mapInfo.Text = mapTotal > 0 ? $"{first + 1}–{first + items.Count} of {mapTotal} ranges · End times are exclusive." : "No ranges.";
+            if (items.Count > 0)
+            {
+                map.SelectedIndex = 0;
+                map.ScrollIntoView(items[0]);
+            }
         }
         void DisplayTime(JsonElement info)
         {
@@ -361,7 +478,9 @@ public sealed partial class MainWindow
             preview.Visibility = Visibility.Collapsed;
             still.Source = null;
             still.Visibility = Visibility.Collapsed;
-            if (info.GetProperty("image").GetString() is string bytes)
+            string? bytes = info.GetProperty("image").GetString();
+            screen.Visibility = ShowIf(bytes != null);
+            if (bytes != null)
             {
                 still.Source = await CutStillAsync(bytes);
                 still.Visibility = Visibility.Visible;
@@ -428,7 +547,7 @@ public sealed partial class MainWindow
                     return;
                 }
                 cutScrub.Stop();
-                preview.Visibility = Visibility.Visible;
+                screen.Visibility = preview.Visibility = Visibility.Visible;
                 still.Visibility = Visibility.Collapsed;
                 if (cutSource != null && cutPlayer?.PlaybackSession.CanSeek == true)
                 {
@@ -580,67 +699,83 @@ public sealed partial class MainWindow
             await GuardAsync(() => RunAsync(() => SearchAsync(0)));
         };
         cutOnly.Click += async (_, _) => await GuardAsync(() => RunAsync(() => SearchAsync(0)));
-        var parts = Card(CutPanel(heading, videoInfo, totals,
-            CutBar(search, cutOnly, ActionButton("Find", () => RunAsync(() => SearchAsync(0)))),
-            transcript, range,
-            CutBar(ActionButton("Previous", () => RunAsync(() => SearchAsync(Math.Max(0, offset - pageSize)))),
-                ActionButton("Next", () => offset + pageSize < matches ? RunAsync(() => SearchAsync(offset + pageSize)) : Task.CompletedTask), undo, redo)));
-        var detail = Card(CutPanel(details, original, wording, protect,
-            CutBar(ActionButton("Apply", () => RunAsync(CommitAsync)),
+        backParts.Click += async (_, _) => await GuardAsync(() => RunAsync(() => SearchAsync(Math.Max(0, offset - pageSize))));
+        moreParts.Click += async (_, _) => await GuardAsync(() => RunAsync(() => SearchAsync(offset + pageSize)));
+        toggleSentence.Click += async (_, _) => await GuardAsync(() => ChangeAsync(new { op = "toggle", index = Part().Index, sentence = true }));
+        togglePart.Click += async (_, _) => await GuardAsync(() => ChangeAsync(new { op = "toggle", index = Part().Index, sentence = false }));
+        ToolTipService.SetToolTip(undo, "Undo (Ctrl+Z)");
+        ToolTipService.SetToolTip(redo, "Redo (Ctrl+Y)");
+        var filter = WithActions(search, RustyUi.Toolbar(cutOnly, ActionButton("Find", () => RunAsync(() => SearchAsync(0)))));
+        var parts = Card(CutPanel(filter, WithActions(range, transcriptPages), partTable));
+        selection.Children.Add(Card(CutPanel(details, partTiming,
+            RustyUi.Toolbar(toggleSentence, togglePart, ActionButton("Preview from here", () => PreviewAsync(Part().Output))),
+            RustyUi.Inset(CutPanel(Caption("Original"), new ScrollViewer { Content = original, MaxHeight = 112 })),
+            wording, protect, partHint,
+            RustyUi.Toolbar(ActionButton("Apply", () => RunAsync(CommitAsync)),
                 ActionButton("Reset", () => { Select(selected); return Task.CompletedTask; }),
-                ActionButton("Original text", () => { wording.Text = Part().Original; Draft(); return Task.CompletedTask; })),
-            partHint,
-            ActionButton("Cut / restore whole sentence", () => ChangeAsync(new { op = "toggle", index = Part().Index, sentence = true }), true),
-            ActionButton("Cut / restore this part", () => ChangeAsync(new { op = "toggle", index = Part().Index, sentence = false })),
-            ActionButton("Preview from here", () => PreviewAsync(Part().Output))));
-        var panels = new Grid { RowSpacing = 12, ColumnSpacing = 12 };
-        panels.ColumnDefinitions.Add(new ColumnDefinition());
-        panels.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        panels.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        panels.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Grid.SetRow(detail, 1);
-        panels.Children.Add(parts);
-        panels.Children.Add(detail);
-        panels.SizeChanged += (_, args) =>
-        {
-            bool wide = args.NewSize.Width >= 812;
-            Grid.SetColumn(detail, wide ? 1 : 0);
-            Grid.SetRow(detail, wide ? 0 : 1);
-            detail.Width = wide ? 346 : double.NaN;
-        };
-        editorPage.Content = panels;
-        AddPage("Transcript", "\uE8BD", editorPage, commands: CutBar(
+                ActionButton("Original text", () => { wording.Text = Part().Original; Draft(); return Task.CompletedTask; })))));
+        var inspector = new Grid { Children = { selection, emptySelection, noMatches } };
+        var doc = CutPanel(WithActions(heading, RustyUi.Toolbar(unsaved, undo, redo)), totals, videoInfo);
+        doc.Spacing = 4;
+        transcriptBody.Children.Add(CutPanel(doc, RustyUi.Pair(parts, inspector, 755, 1.36)));
+        editorPage.Content = new Grid { Children = { CutPanel(intro, attachedInfo), transcriptBody } };
+        editorPage.SizeChanged += (_, e) =>
+            transcript.MaxHeight = Math.Clamp(e.NewSize.Height - 252, 204, e.NewSize.Width < 755 ? 342 : 720);
+        AddPage("Transcript", "\uE8BD", editorPage, commands: RustyUi.Toolbar(
             ActionButton("New", () => ChangeAsync(new { op = "new", confirmed = true }, true)), attach, open));
 
-        pausePage.Content = CutPanel(
-            Card(CutPanel(headline, CutHint("Gaps are time between captions, not detected silence. They may include speech or music. Intro and outro stay intact."),
-                shorten, CutBar(threshold, retain), ActionButton("Apply gap settings", async () =>
-                {
-                    await RunAsync(CommitAsync);
-                    await SourceMapAsync(0);
-                }, true))),
-            Card(CutPanel(ribbon, CutHint("Original video · Teal kept · Red cut · Gold shortened gap. End times are exclusive."), mapInfo, map, CutBar(
-                ActionButton("Previous", () => SourceMapAsync(Math.Max(0, mapOffset - pageSize))),
-                ActionButton("Next", () => mapOffset + pageSize < mapTotal ? SourceMapAsync(mapOffset + pageSize) : Task.CompletedTask),
-                ActionButton("Preview this join", () => PreviewAsync((map.SelectedItem as MapRow)?.Position ?? throw new InvalidOperationException("Select a range.")))))));
+        backMap.Click += async (_, _) => await GuardAsync(() => SourceMapAsync(Math.Max(0, mapOffset - pageSize)));
+        moreMap.Click += async (_, _) => await GuardAsync(() => SourceMapAsync(mapOffset + pageSize));
+        var gapSettings = Card(CutPanel(headline, shorten,
+            RustyUi.Pair(threshold, retain, 292), CutHint("Keep less than the threshold. Intro and outro stay intact."),
+            ActionButton("Apply gap settings", async () =>
+            {
+                mapOffset = 0;
+                if (pending || pendingPauses) await RunAsync(CommitAsync);
+                else await SourceMapAsync(0);
+            }, true),
+            RustyUi.Inset(CutHint("Gaps are time between captions, not detected silence. They may contain speech or music. Protect individual gaps in the transcript."))));
+        gapSettings.VerticalAlignment = VerticalAlignment.Top;
+        var joins = Card(CutPanel(WithActions(mapInfo, mapPages), CutTable(SourceInterval(null), map),
+            ActionButton("Preview this join", () => PreviewAsync((map.SelectedItem as MapRow)?.Position ?? throw new InvalidOperationException("Select a range.")))));
+        mapBody.Children.Add(CutPanel(
+            Card(CutPanel(Heading("Original timeline"), ribbon, RustyUi.Toolbar(
+                RangeKey('K', "Kept"), RangeKey('C', "Cut"), RangeKey('P', "Shortened gap")))),
+            RustyUi.Pair(joins, gapSettings, 740, 1.28)));
+        pausePage.Content = new Grid { Children = { emptyMap, mapBody } };
+        pausePage.SizeChanged += (_, e) =>
+            map.MaxHeight = Math.Clamp(e.NewSize.Height - 284, 204, e.NewSize.Width < 740 ? 342 : 720);
         AddPage("Pauses & source map", "\uE9D9", pausePage, () => SourceMapAsync(0));
         map.DoubleTapped += async (_, _) =>
         {
             if (map.SelectedItem is MapRow row) await GuardAsync(() => PreviewAsync(row.Position));
         };
+        map.KeyDown += async (_, args) =>
+        {
+            if (args.Key == VirtualKey.Enter && map.SelectedItem is MapRow row)
+            {
+                args.Handled = true;
+                await GuardAsync(() => PreviewAsync(row.Position));
+            }
+        };
         preview.Visibility = Visibility.Collapsed;
-        previewPage.Content = Card(CutPanel(preview, still, live, clock, current,
-            CutBar(ActionButton("Play / pause", TogglePlayAsync, true), ActionButton("Previous frame", () => StepAsync(-1)),
-                ActionButton("Next frame", () => StepAsync(1))),
-            CutBar(ActionButton("Previous join", () => ScrubAsync(previewTime, "previous")),
+        previewPage.SizeChanged += (_, e) =>
+            screen.Height = Math.Clamp(Math.Min((e.NewSize.Width - 34) * 9 / 16, e.NewSize.Height - 240), 192, 680);
+        previewBody.Children.Add(Card(CutPanel(screen, captionLine, clock, current,
+            RustyUi.Toolbar(ActionButton("Play / pause", TogglePlayAsync, true),
+                ActionButton("Previous frame", () => StepAsync(-1)), ActionButton("Next frame", () => StepAsync(1)),
+                ActionButton("Previous join", () => ScrubAsync(previewTime, "previous")),
                 ActionButton("Next join", () => ScrubAsync(previewTime, "next")),
-                ActionButton("Retry still", () => ScrubAsync(previewTime))), playbackHint));
+                ActionButton("Retry still", () => ScrubAsync(previewTime))), playbackHint)));
+        previewPage.Content = new Grid { Children = { noPreview, previewBody } };
+        fromPart.Children.Add(ActionButton("From part", () => PreviewAsync(Part().Output)));
+        previewActions.Children.Add(RustyUi.Toolbar(ActionButton("From start", () => PreviewAsync(0)), fromPart));
         AddPage("Preview", "\uE714", previewPage, async () =>
         {
             if (busy || rendering || duration < 1) return;
             if (pending || pendingPauses) { Notify("Apply your caption and pause settings first."); return; }
             await ScrubAsync(previewTime);
-        }, CutBar(ActionButton("From start", () => PreviewAsync(0)), ActionButton("From part", () => PreviewAsync(Part().Output))));
+        }, previewActions);
 
         var showFolder = ActionButton("Show saved files", async () =>
         {
@@ -666,8 +801,9 @@ public sealed partial class MainWindow
             if (!await ConfirmAsync("Render edited video?", $"Create a numbered folder in {folder} with an MP4, two subtitle tracks and a project containing the removed wording.", "Render")) return;
             ReleasePreview();
             rendering = true;
-            editorPage.IsEnabled = pausePage.IsEnabled = false;
-            progress.Visibility = cancel.Visibility = Visibility.Visible;
+            editorPage.IsEnabled = pausePage.IsEnabled = exportSettings.IsEnabled = false;
+            showFolder.Visibility = Visibility.Collapsed;
+            delivery.Visibility = progress.Visibility = cancel.Visibility = Visibility.Visible;
             progress.Value = 0;
             receipt.Text = "Preparing render…";
             try
@@ -702,11 +838,13 @@ public sealed partial class MainWindow
             {
                 rendering = false;
                 progress.Visibility = cancel.Visibility = Visibility.Collapsed;
-                editorPage.IsEnabled = pausePage.IsEnabled = true;
+                showFolder.Visibility = ShowIf(savedFolder != null);
+                editorPage.IsEnabled = pausePage.IsEnabled = exportSettings.IsEnabled = true;
             }
         }, true);
         var save = ActionButton("Save a new copy", async () =>
         {
+            if (busy || rendering) return;
             if (await OpenFolderAsync() is not string folder) return;
             await RunAsync(async () =>
             {
@@ -717,15 +855,28 @@ public sealed partial class MainWindow
                 receipt.Text = $"Saved {result.GetProperty("path")}";
                 savedFolder = folder;
                 savedFile = result.GetProperty("path").GetString();
-                showFolder.Visibility = Visibility.Visible;
+                delivery.Visibility = showFolder.Visibility = Visibility.Visible;
             });
         });
-        AddPage("Export", "\uE74E", new ScrollViewer
-        {
-            Content = CutPanel(Card(CutPanel(Heading("Your edit"), exportInfo,
-                    CutHint("Save the project to preserve every cut and original word. Do not share it with a redacted video."), format, fileName, save)),
-                Card(CutPanel(Heading("Video and sidecars"), CutHint("Render a new H.264 MP4, retimed SRT and WebVTT and the reversible project together. Captions are not burned in."),
-                    CutBar(render, cancel), progress, receipt, showFolder)))
-        });
+        var copyNote = CutHint("The project preserves every cut and original word. Do not share it with a redacted video.");
+        format.SelectionChanged += (_, _) => copyNote.Text = format.SelectedIndex == 0
+            ? "The project preserves every cut and original word. Do not share it with a redacted video."
+            : "Retimed subtitles include only the captions kept in this edit. Save a project separately to preserve your cuts.";
+        var copy = Card(CutPanel(Heading("Project or subtitles"), format, fileName, copyNote, save));
+        renderTools.Children.Add(render);
+        attachForRender.Children.Add(ActionButton("Attach video", AttachAsync));
+        var videoBundle = Card(CutPanel(Heading("Video bundle"), renderInfo,
+            CutHint("Create a numbered folder with an MP4, retimed SRT and WebVTT tracks, and the reversible project. Captions are not burned in."),
+            RustyUi.Inset(CutHint("The project includes removed wording. Keep it private when sharing the video.")),
+            new Grid { Children = { renderTools, attachForRender } }));
+        exportOptions.Children.Add(CutPanel(RustyUi.Inset(exportInfo), RustyUi.Pair(copy, videoBundle, 692)));
+        delivery.Children.Add(Card(CutPanel(new ScrollViewer { Content = receipt, MaxHeight = 88 },
+            progress, RustyUi.Toolbar(cancel, showFolder))));
+        delivery.Margin = new Thickness(0, 0, 0, 12);
+        var exportPage = new Grid { Children = { delivery, exportSettings } };
+        exportPage.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        exportPage.RowDefinitions.Add(new RowDefinition());
+        Grid.SetRow(exportSettings, 1);
+        AddPage("Export", "\uE74E", exportPage);
     }
 }
