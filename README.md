@@ -48,6 +48,13 @@ Compare the hash with the entry in [SHA256SUMS.txt](https://github.com/rusty-win
 - UTF-8 captions, chronological non-overlapping cues, 8 MiB input, 4,096 characters per cue, 50,000 parts and seven days maximum. Projects are limited to 64 MiB. Cue styling, positioning, identifiers and line breaks are not preserved. Multiple sentences in one cue use estimated character-proportional boundaries (`~`). A nearby lower-case continuation may share a sentence number. Inspect these edits; no word-level alignment is inferred from the audio.
 - Use local drive paths. Network shares, playlists and URLs are not inputs. If you selected the wrong video, save any edits, then use **New** and open the correct pair.
 
+## App updates
+
+**App updates > Check for updates** compares this copy with the latest stable release on GitHub.
+Turn on **Check automatically** for daily checks while the app is open and an in-app notice for each new version.
+Checks are optional and off by default. They request only this app's public release address, never upload
+your files or install anything. Check preferences and results are saved locally.
+
 ## Worksets and offline guide
 
 Open **Worksets** from the sidebar or press **Ctrl+Alt+J**. Search page names,
